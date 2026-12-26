@@ -110,8 +110,42 @@ function renderMarkdown(text) {
     return result;
   };
 
+  let tableRows = [];
+  // The |---|:--| row under a table header. Models sometimes use unicode dashes.
+  const isDivider = (cells) => cells.every((c) => /^[\s:\-\u2010-\u2015]*$/.test(c));
+
+  const flushTable = () => {
+    if (tableRows.length === 0) return;
+    const [head, ...body] = tableRows.filter((cells) => !isDivider(cells));
+    tableRows = [];
+    if (!head) return;
+    const key = keyCounter++;
+    const renderRow = (cells, Cell, rowKey) => (
+      <tr key={rowKey}>
+        {cells.map((cell, i) => (
+          <Cell key={i}>{parseBold(cell, `${rowKey}-${i}`)}</Cell>
+        ))}
+      </tr>
+    );
+    elements.push(
+      <div className="chat-table-wrap" key={`table-${key}`}>
+        <table className="chat-table">
+          <thead>{renderRow(head, "th", `th-${key}`)}</thead>
+          <tbody>{body.map((cells, i) => renderRow(cells, "td", `td-${key}-${i}`))}</tbody>
+        </table>
+      </div>,
+    );
+  };
+
   lines.forEach((line, lineIdx) => {
     const trimmed = line.trimStart();
+    const row = line.trim();
+    if (row.length > 1 && row.startsWith("|") && row.endsWith("|")) {
+      flushList();
+      tableRows.push(row.slice(1, -1).split("|").map((c) => c.trim()));
+      return;
+    }
+    flushTable();
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
       const content = trimmed.slice(2);
       listItems.push(
@@ -135,6 +169,7 @@ function renderMarkdown(text) {
   });
 
   flushList();
+  flushTable();
   return elements;
 }
 
@@ -154,6 +189,7 @@ async function postChatQuestion(threadId, question, signal) {
     answer: extractChatReply(r.data),
     pendingConfirmation: !!r.data?.pending_confirmation,
     risk: r.data?.risk ?? null,
+    agents: r.data?.agents ?? [],
     download: r.data?.download ?? null,
   };
 }
@@ -164,6 +200,7 @@ async function postChatConfirm(threadId, approve, signal) {
     answer: extractChatReply(r.data),
     pendingConfirmation: !!r.data?.pending_confirmation,
     risk: r.data?.risk ?? null,
+    agents: r.data?.agents ?? [],
     download: r.data?.download ?? null,
   };
 }
@@ -616,7 +653,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
     return () => clearTimeout(id);
   }, [sending, hasPendingConfirmation]);
 
-  const addAssistantMessage = (answer, pendingConfirmation, risk = null, download = null) => {
+  const addAssistantMessage = (answer, pendingConfirmation, risk = null, download = null, agents = []) => {
     setMessages((m) => [
       ...m,
       {
@@ -628,6 +665,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
         pendingConfirmation,
         risk,
         download,
+        agents,
       },
     ]);
     // Browsers only allow a file-save prompt to fire from a real user
@@ -666,12 +704,12 @@ export default function ChatAssistantDialog({ open, onClose }) {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
-      const { answer, pendingConfirmation, risk, download } = await postChatQuestion(
+      const { answer, pendingConfirmation, risk, download, agents } = await postChatQuestion(
         threadIdRef.current,
         q,
         controller.signal,
       );
-      addAssistantMessage(answer, pendingConfirmation, risk, download);
+      addAssistantMessage(answer, pendingConfirmation, risk, download, agents);
       setSending(false);
       // Most tools pause for a separate confirm step, but a few (display
       // preferences - dark mode, privacy mode, page size, bank order)
@@ -722,12 +760,12 @@ export default function ChatAssistantDialog({ open, onClose }) {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
-      const { answer, pendingConfirmation, risk, download } = await postChatConfirm(
+      const { answer, pendingConfirmation, risk, download, agents } = await postChatConfirm(
         threadIdRef.current,
         approve,
         controller.signal,
       );
-      addAssistantMessage(answer, pendingConfirmation, risk, download);
+      addAssistantMessage(answer, pendingConfirmation, risk, download, agents);
       setSending(false);
       // The approved action just wrote to the DB (expense/transfer/tag) -
       // pull fresh banks/expenses/tags so the dashboard updates live
@@ -819,6 +857,9 @@ export default function ChatAssistantDialog({ open, onClose }) {
                     <div
                       className={`chat-bubble chat-bubble--${m.role}${m.isError ? " chat-bubble--error" : ""}${m.pendingConfirmation ? " chat-bubble--pending" : ""}`}
                     >
+                      {m.agents?.length > 0 && (
+                        <div className="chat-agents">{m.agents.join(" → ")}</div>
+                      )}
                       <div className="chat-bubble-text">
                         {m.role === "assistant" ? renderMarkdown(m.text) : m.text}
                       </div>

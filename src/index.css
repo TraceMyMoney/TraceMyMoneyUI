@@ -4663,6 +4663,26 @@ body.light .admin-select-wrap .admin-select {
     flex-shrink: 0;
     margin-top: 1px;
 }
+.chat-agents {
+    margin-bottom: 6px;
+    font-size: 11px;
+    opacity: 0.65;
+}
+.chat-table-wrap {
+    overflow-x: auto;
+    margin: 6px 0;
+}
+.chat-table {
+    border-collapse: collapse;
+    font-size: 12px;
+    white-space: nowrap;
+}
+.chat-table th,
+.chat-table td {
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    padding: 4px 8px;
+    text-align: left;
+}
 .chat-confirm-row {
     display: flex;
     gap: 8px;

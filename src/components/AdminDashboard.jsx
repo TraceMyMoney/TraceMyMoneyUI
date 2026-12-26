@@ -757,6 +757,11 @@ function FeatureFlagsTab() {
       label: "Voice input (mic button)",
       desc: "Shows the speech-to-text mic button in the chat window.",
     },
+    {
+      key: "multi_agent_chat_enabled",
+      label: "Multi-agent chat",
+      desc: "Answer chat with a supervisor and specialist agents instead of the single agent.",
+    },
   ];
 
   return (

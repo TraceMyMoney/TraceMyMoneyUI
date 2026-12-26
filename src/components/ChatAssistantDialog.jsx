@@ -183,27 +183,47 @@ function renderMarkdown(text) {
  * base64-encoded file (see ChatDownload in app/schemas/chat.py) small
  * enough to travel inline in this same response rather than needing a
  * separate download endpoint. */
-async function postChatQuestion(threadId, question, signal) {
-  const r = await axios.post(CHAT_URL, { thread_id: threadId, question }, { signal });
+/** POSTs to the streaming chat endpoint, which sends one JSON object per
+ * line: an "agent" line each time an agent starts, then one "result" line.
+ * onAgent is called as the agent lines arrive; the result is returned. */
+async function postChatStream(body, signal, onAgent) {
+  let handledLines = 0;
+  const readLines = (text) => {
+    // The last piece is either empty or a line that is still arriving.
+    const lines = text.split("\n").slice(0, -1);
+    const events = lines.slice(handledLines).map((line) => JSON.parse(line));
+    handledLines = lines.length;
+    return events;
+  };
+
+  const r = await axios.post(`${CHAT_URL}/stream`, body, {
+    signal,
+    responseType: "text",
+    onDownloadProgress: (progress) => {
+      const xhr = progress.event?.target;
+      if (xhr?.status !== 200) return; // an error body is not a stream
+      readLines(xhr.responseText).forEach((event) => {
+        if (event.type === "agent") onAgent(event.name);
+      });
+    },
+  });
+
+  const lastLine = r.data.trim().split("\n").pop();
+  const data = JSON.parse(lastLine);
   return {
-    answer: extractChatReply(r.data),
-    pendingConfirmation: !!r.data?.pending_confirmation,
-    risk: r.data?.risk ?? null,
-    agents: r.data?.agents ?? [],
-    download: r.data?.download ?? null,
+    answer: extractChatReply(data),
+    pendingConfirmation: !!data.pending_confirmation,
+    risk: data.risk ?? null,
+    agents: data.agents ?? [],
+    download: data.download ?? null,
   };
 }
 
-async function postChatConfirm(threadId, approve, signal) {
-  const r = await axios.post(CHAT_URL, { thread_id: threadId, confirm: approve }, { signal });
-  return {
-    answer: extractChatReply(r.data),
-    pendingConfirmation: !!r.data?.pending_confirmation,
-    risk: r.data?.risk ?? null,
-    agents: r.data?.agents ?? [],
-    download: r.data?.download ?? null,
-  };
-}
+const postChatQuestion = (threadId, question, signal, onAgent) =>
+  postChatStream({ thread_id: threadId, question }, signal, onAgent);
+
+const postChatConfirm = (threadId, approve, signal, onAgent) =>
+  postChatStream({ thread_id: threadId, confirm: approve }, signal, onAgent);
 
 /** True for the error axios throws when a request is aborted via
  * AbortController (see stopGenerating below) - distinct from a real
@@ -279,6 +299,9 @@ export default function ChatAssistantDialog({ open, onClose }) {
   // background - shows a small "Updating dashboard…" indicator so it's
   // clear the UI hasn't caught up yet, without blocking the chat input.
   const [syncingDashboard, setSyncingDashboard] = useState(false);
+  // Agents that have started for the request in flight, in order.
+  const [liveAgents, setLiveAgents] = useState([]);
+  const addLiveAgent = (name) => setLiveAgents((names) => [...names, name]);
   const [copiedId, setCopiedId] = useState(null);
   const [rect, setRect] = useState(computeDefaultRect);
   const [isDragging, setIsDragging] = useState(false);
@@ -388,7 +411,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
   useEffect(() => {
     if (!open || !listRef.current) return;
     listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [open, messages, sending, bufferingVisible, syncingDashboard]);
+  }, [open, messages, sending, bufferingVisible, syncingDashboard, liveAgents]);
 
   useEffect(() => {
     if (!open) return;
@@ -701,6 +724,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
       { id: nextMessageId(), role: "user", text: q, ts: Date.now() },
     ]);
     setSending(true);
+    setLiveAgents([]);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
@@ -708,6 +732,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
         threadIdRef.current,
         q,
         controller.signal,
+        addLiveAgent,
       );
       addAssistantMessage(answer, pendingConfirmation, risk, download, agents);
       setSending(false);
@@ -757,6 +782,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
       ),
     );
     setSending(true);
+    setLiveAgents([]);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
@@ -764,6 +790,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
         threadIdRef.current,
         approve,
         controller.signal,
+        addLiveAgent,
       );
       addAssistantMessage(answer, pendingConfirmation, risk, download, agents);
       setSending(false);
@@ -933,7 +960,9 @@ export default function ChatAssistantDialog({ open, onClose }) {
                   role="status"
                 >
                   <span className="chat-buffer-spinner" aria-hidden />
-                  <span className="chat-buffer-text">Getting reply…</span>
+                  <span className="chat-buffer-text">
+                    {liveAgents.length ? `${liveAgents.join(" → ")}…` : "Getting reply…"}
+                  </span>
                 </div>
               </div>
             )}

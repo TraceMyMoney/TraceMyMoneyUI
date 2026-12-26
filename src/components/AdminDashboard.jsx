@@ -760,7 +760,7 @@ function FeatureFlagsTab() {
     {
       key: "multi_agent_chat_enabled",
       label: "Multi-agent chat",
-      desc: "Answer chat with a superviser and specialist agents instead of the single agent.",
+      desc: "Answer chat with a supervisor and specialist agents instead of the single agent.",
     },
   ];
 

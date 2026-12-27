@@ -36,6 +36,14 @@ const newThreadId = () =>
     ? crypto.randomUUID()
     : `t${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+/** Starting points. `send: false` only fills the box, so nothing is changed by one tap. */
+const SUGGESTIONS = [
+  { icon: "💸", title: "Add an expense", hint: "Fill in amount and bank", text: "Add an expense of ₹", send: false },
+  { icon: "🏦", title: "Check balances", hint: "All your banks", text: "Show my bank balances", send: true },
+  { icon: "🏷️", title: "Show tags", hint: "Create, rename, delete", text: "Show my tags", send: true },
+  { icon: "📄", title: "Get a report", hint: "PDF or CSV", text: "Download this month's expenses as PDF", send: true },
+];
+
 /** Turns a saved chat from the server into the dialog's message shape. */
 const toDialogMessages = ({ messages, pending_confirmation }) =>
   messages.map((message, index) => ({
@@ -286,12 +294,10 @@ const isMobileViewport = () =>
 // A fully explicit rect sidesteps that entirely.
 const computeDefaultRect = () => {
   if (isMobileViewport()) {
-    // A modest centered floating window, not an edge-to-edge takeover -
-    // dragging/resizing are disabled below this breakpoint (see
-    // isMobileViewport() checks), but it still shouldn't swallow the
-    // whole screen by default.
-    const width = Math.min(window.innerWidth - 32, 360);
-    const height = Math.min(window.innerHeight * 0.6, 520);
+    // Tablets get a large centered window; phones are made full screen in CSS.
+    // Dragging and resizing are disabled here (see isMobileViewport()).
+    const width = Math.min(window.innerWidth - 32, 720);
+    const height = Math.round(window.innerHeight * 0.85);
     return {
       left: (window.innerWidth - width) / 2,
       top: (window.innerHeight - height) / 2,
@@ -772,8 +778,14 @@ export default function ChatAssistantDialog({ open, onClose }) {
     );
   };
 
-  const sendUserMessage = async () => {
-    const q = input.trim();
+  const pickSuggestion = (suggestion) => {
+    if (suggestion.send) return sendUserMessage(suggestion.text);
+    setInput(suggestion.text);
+    inputRef.current?.focus();
+  };
+
+  const sendUserMessage = async (suggestedText) => {
+    const q = (suggestedText ?? input).trim();
     if (!q || sending || hasPendingConfirmation || threadStatus !== "ready") return;
     if (isListening) stopListening();
     setInput("");
@@ -915,13 +927,13 @@ export default function ChatAssistantDialog({ open, onClose }) {
             <Menu size={16} />
           </button>
           <div className="chat-dialog-title-wrap">
-            <div className="chat-dialog-icon">💬</div>
+            <div className="chat-dialog-icon">₹</div>
             <div>
               <div id="chat-dialog-title" className="chat-dialog-title">
-                Chat
+                Money assistant
               </div>
               <div className="chat-dialog-sub">
-                Ask anything about your money
+                {sending ? "Working…" : "Ask anything about your money"}
               </div>
             </div>
           </div>
@@ -936,6 +948,9 @@ export default function ChatAssistantDialog({ open, onClose }) {
         </div>
 
         <div className="chat-dialog-body">
+        {sidebarOpen && (
+          <button type="button" className="chat-threads-shade" aria-label="Hide saved chats" onClick={() => setSidebarOpen(false)} />
+        )}
         {sidebarOpen && (
           <ChatThreadSidebar
             threads={threads}
@@ -961,14 +976,16 @@ export default function ChatAssistantDialog({ open, onClose }) {
           {threadStatus === "ready" && messages.length === 0 && (
             <div className="chat-empty">
               <h3>What can I help you with?</h3>
-              <p>Ask in your own words. For example:</p>
-              <ul>
-                <li><strong>Expenses</strong> Add ₹100 for food in HDFC today</li>
-                <li><strong>Banks</strong> Show my bank balances</li>
-                <li><strong>Tags</strong> Create a tag called travel</li>
-                <li><strong>Reports</strong> Download this month's expenses as PDF</li>
-                <li><strong>Settings</strong> Turn on dark mode</li>
-              </ul>
+              <p>Tap one to start, or type your own.</p>
+              <div className="chat-cards">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button type="button" key={suggestion.title} className="chat-card" onClick={() => pickSuggestion(suggestion)}>
+                    <span className="chat-card-icon" aria-hidden>{suggestion.icon}</span>
+                    <strong>{suggestion.title}</strong>
+                    <small>{suggestion.hint}</small>
+                  </button>
+                ))}
+              </div>
               <p>Changes to your banks and expenses need your approval first.</p>
             </div>
           )}
@@ -990,7 +1007,11 @@ export default function ChatAssistantDialog({ open, onClose }) {
                       className={`chat-bubble chat-bubble--${m.role}${m.isError ? " chat-bubble--error" : ""}${m.pendingConfirmation ? " chat-bubble--pending" : ""}`}
                     >
                       {m.agents?.length > 0 && (
-                        <div className="chat-agents">{m.agents.join(" → ")}</div>
+                        <div className="chat-agents">
+                          {m.agents.map((agent, index) => (
+                            <span className="chat-agent" key={index}>✓ {agent}</span>
+                          ))}
+                        </div>
                       )}
                       <div className="chat-bubble-text">
                         {m.role === "assistant" ? renderMarkdown(m.text) : m.text}
@@ -1064,9 +1085,15 @@ export default function ChatAssistantDialog({ open, onClose }) {
                   className="chat-bubble chat-bubble--assistant chat-bubble--buffering"
                   role="status"
                 >
-                  <span className="chat-buffer-spinner" aria-hidden />
-                  <span className="chat-buffer-text">
-                    {liveAgents.length ? `${liveAgents.join(" → ")}…` : "Getting reply…"}
+                  {liveAgents.length > 0 && (
+                    <span className="chat-agents">
+                      {liveAgents.map((agent, index) => (
+                        <span className="chat-agent" key={index}>● {agent}</span>
+                      ))}
+                    </span>
+                  )}
+                  <span className="chat-typing" aria-label="Getting reply">
+                    <i /><i /><i />
                   </span>
                 </div>
               </div>
@@ -1084,6 +1111,15 @@ export default function ChatAssistantDialog({ open, onClose }) {
           )}
         </div>
 
+        {messages.length > 0 && !sending && !hasPendingConfirmation && (
+          <div className="chat-chips">
+            {SUGGESTIONS.map((suggestion) => (
+              <button type="button" key={suggestion.title} onClick={() => pickSuggestion(suggestion)}>
+                {suggestion.icon} {suggestion.title}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="chat-dialog-footer">
           <textarea
             ref={inputRef}
@@ -1133,7 +1169,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
             <button
               type="button"
               className="chat-dialog-send"
-              onClick={sendUserMessage}
+              onClick={() => sendUserMessage()}
               disabled={hasPendingConfirmation || !input.trim()}
               aria-label="Send message"
             >

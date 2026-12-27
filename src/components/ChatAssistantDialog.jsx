@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, Fragment } from "react";
 import axios from "axios";
-import { Send, Copy, Check, X, AlertTriangle, Mic, Download, Square } from "lucide-react";
+import { Send, Copy, Check, X, AlertTriangle, Mic, Download, Square, Menu } from "lucide-react";
+import ChatThreadSidebar from "./ChatThreadSidebar.jsx";
 import { useStore } from "../store/useStore.js";
 
 // Web Speech API - only Chrome/Edge/Safari ship this, and only under the
@@ -22,12 +23,42 @@ const BASE_URL = (
     : "https://api.stalk-my-money.in/")
 ).replace(/\/?$/, "");
 const CHAT_URL = `${BASE_URL}/user/chat`;
+const THREADS_URL = `${CHAT_URL}/threads`;
 
 /** Only show buffering UI after this delay so fast replies do not flicker. */
 const BUFFERING_SHOW_MS = 380;
 
 let messageIdCounter = 0;
 const nextMessageId = () => `m${++messageIdCounter}`;
+
+const newThreadId = () =>
+  typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `t${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+const greetingMessage = () => {
+  const name = useStore.getState().userName;
+  const displayName = (name && String(name).trim()) || "there";
+  return {
+    id: nextMessageId(),
+    role: "assistant",
+    text: `Hello ${displayName}, how are you?`,
+    ts: Date.now(),
+  };
+};
+
+/** Turns a saved chat from the server into the dialog's message shape. */
+const toDialogMessages = ({ messages, pending_confirmation }) =>
+  messages.map((message, index) => ({
+    id: nextMessageId(),
+    role: message.role,
+    text: message.content,
+    ts: new Date(message.created_at).getTime(),
+    agents: message.agents,
+    // Only the newest reply can still be waiting for Confirm/Cancel.
+    pendingConfirmation:
+      pending_confirmation && index === messages.length - 1 && message.role === "assistant",
+  }));
 
 const formatMessageTime = (ts) =>
   new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -279,7 +310,7 @@ const computeDefaultRect = () => {
       height,
     };
   }
-  const width = Math.min(640, window.innerWidth * 0.95);
+  const width = Math.min(860, window.innerWidth * 0.95);
   const height = Math.min(720, window.innerHeight * 0.95);
   return {
     left: (window.innerWidth - width) / 2,
@@ -301,6 +332,11 @@ export default function ChatAssistantDialog({ open, onClose }) {
   const [syncingDashboard, setSyncingDashboard] = useState(false);
   // Agents that have started for the request in flight, in order.
   const [liveAgents, setLiveAgents] = useState([]);
+  const [threads, setThreads] = useState([]);
+  const [threadsFailed, setThreadsFailed] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState(null);
+  const [threadStatus, setThreadStatus] = useState("ready"); // ready | loading | error
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileViewport());
   const addLiveAgent = (name) => setLiveAgents((names) => [...names, name]);
   const [copiedId, setCopiedId] = useState(null);
   const [rect, setRect] = useState(computeDefaultRect);
@@ -388,24 +424,57 @@ export default function ChatAssistantDialog({ open, onClose }) {
     el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
   }, [input, rect.height]);
 
+  const loadThreads = async () => {
+    try {
+      const r = await axios.get(THREADS_URL);
+      setThreads(r.data.threads);
+      setThreadsFailed(false);
+    } catch {
+      setThreadsFailed(true);
+    }
+  };
+
+  const startNewChat = () => {
+    threadIdRef.current = newThreadId();
+    setActiveThreadId(threadIdRef.current);
+    setThreadStatus("ready");
+    setMessages([greetingMessage()]);
+    if (isMobileViewport()) setSidebarOpen(false);
+  };
+
+  const openThread = async (threadId) => {
+    if (sending) return;
+    threadIdRef.current = threadId;
+    setActiveThreadId(threadId);
+    setThreadStatus("loading");
+    setMessages([]);
+    if (isMobileViewport()) setSidebarOpen(false);
+    try {
+      const r = await axios.get(`${THREADS_URL}/${encodeURIComponent(threadId)}`);
+      if (threadIdRef.current !== threadId) return; // another chat was picked meanwhile
+      setMessages(toDialogMessages(r.data));
+      setThreadStatus("ready");
+    } catch {
+      if (threadIdRef.current === threadId) setThreadStatus("error");
+    }
+  };
+
+  const deleteThread = async (threadId) => {
+    try {
+      await axios.delete(`${THREADS_URL}/${encodeURIComponent(threadId)}`);
+    } catch {
+      pushChatAlert("Couldn't delete that chat.");
+      return;
+    }
+    if (threadId === threadIdRef.current) startNewChat();
+    loadThreads();
+  };
+
   useEffect(() => {
     if (!open) return;
-
-    threadIdRef.current =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `t${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-    const name = useStore.getState().userName;
-    const displayName = (name && String(name).trim()) || "there";
-    setMessages([
-      {
-        id: nextMessageId(),
-        role: "assistant",
-        text: `Hello ${displayName}, how are you?`,
-        ts: Date.now(),
-      },
-    ]);
+    startNewChat();
+    setSidebarOpen(!isMobileViewport());
+    loadThreads();
   }, [open]);
 
   useEffect(() => {
@@ -472,7 +541,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
   useEffect(() => endDrag, []);
 
   const startDrag = (e) => {
-    if (e.target.closest(".dialog-close")) return;
+    if (e.target.closest("button")) return;
     dragStateRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -716,7 +785,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
 
   const sendUserMessage = async () => {
     const q = input.trim();
-    if (!q || sending || hasPendingConfirmation) return;
+    if (!q || sending || hasPendingConfirmation || threadStatus !== "ready") return;
     if (isListening) stopListening();
     setInput("");
     setMessages((m) => [
@@ -757,6 +826,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
       reportChatError(err);
     } finally {
       abortControllerRef.current = null;
+      loadThreads(); // the title or the order may have changed
     }
   };
 
@@ -813,6 +883,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
       reportChatError(err);
     } finally {
       abortControllerRef.current = null;
+      loadThreads(); // the title or the order may have changed
     }
   };
 
@@ -845,6 +916,15 @@ export default function ChatAssistantDialog({ open, onClose }) {
           />
         ))}
         <div className="chat-dialog-header" onPointerDown={startDrag}>
+          <button
+            type="button"
+            className="chat-threads-toggle"
+            onClick={() => setSidebarOpen((shown) => !shown)}
+            aria-label="Show or hide saved chats"
+            aria-expanded={sidebarOpen}
+          >
+            <Menu size={16} />
+          </button>
           <div className="chat-dialog-title-wrap">
             <div className="chat-dialog-icon">💬</div>
             <div>
@@ -866,7 +946,29 @@ export default function ChatAssistantDialog({ open, onClose }) {
           </button>
         </div>
 
+        <div className="chat-dialog-body">
+        {sidebarOpen && (
+          <ChatThreadSidebar
+            threads={threads}
+            activeThreadId={activeThreadId}
+            loadFailed={threadsFailed}
+            disabled={sending}
+            onSelect={openThread}
+            onNew={startNewChat}
+            onDelete={deleteThread}
+          />
+        )}
+        <div className="chat-dialog-main">
         <div className="chat-dialog-messages" ref={listRef} aria-busy={sending}>
+          {threadStatus === "loading" && (
+            <div className="chat-thread-status" role="status">Loading chat…</div>
+          )}
+          {threadStatus === "error" && (
+            <div className="chat-thread-status">
+              Could not load this chat.
+              <button type="button" onClick={() => openThread(activeThreadId)}>Try again</button>
+            </div>
+          )}
           {messages.map((m, i) => {
             const grouped = i > 0 && messages[i - 1].role === m.role;
             const isCopied = copiedId === m.id;
@@ -1035,6 +1137,8 @@ export default function ChatAssistantDialog({ open, onClose }) {
               <Send size={17} strokeWidth={2.25} />
             </button>
           )}
+        </div>
+        </div>
         </div>
       </div>
     </div>

@@ -36,17 +36,6 @@ const newThreadId = () =>
     ? crypto.randomUUID()
     : `t${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-const greetingMessage = () => {
-  const name = useStore.getState().userName;
-  const displayName = (name && String(name).trim()) || "there";
-  return {
-    id: nextMessageId(),
-    role: "assistant",
-    text: `Hello ${displayName}, how are you?`,
-    ts: Date.now(),
-  };
-};
-
 /** Turns a saved chat from the server into the dialog's message shape. */
 const toDialogMessages = ({ messages, pending_confirmation }) =>
   messages.map((message, index) => ({
@@ -438,7 +427,7 @@ export default function ChatAssistantDialog({ open, onClose }) {
     threadIdRef.current = newThreadId();
     setActiveThreadId(threadIdRef.current);
     setThreadStatus("ready");
-    setMessages([greetingMessage()]);
+    setMessages([]);
     if (isMobileViewport()) setSidebarOpen(false);
   };
 
@@ -967,6 +956,20 @@ export default function ChatAssistantDialog({ open, onClose }) {
             <div className="chat-thread-status">
               Could not load this chat.
               <button type="button" onClick={() => openThread(activeThreadId)}>Try again</button>
+            </div>
+          )}
+          {threadStatus === "ready" && messages.length === 0 && (
+            <div className="chat-empty">
+              <h3>What can I help you with?</h3>
+              <p>Ask in your own words. For example:</p>
+              <ul>
+                <li><strong>Expenses</strong> Add ₹100 for food in HDFC today</li>
+                <li><strong>Banks</strong> Show my bank balances</li>
+                <li><strong>Tags</strong> Create a tag called travel</li>
+                <li><strong>Reports</strong> Download this month's expenses as PDF</li>
+                <li><strong>Settings</strong> Turn on dark mode</li>
+              </ul>
+              <p>Changes to your banks and expenses need your approval first.</p>
             </div>
           )}
           {messages.map((m, i) => {

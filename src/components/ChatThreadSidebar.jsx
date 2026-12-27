@@ -21,6 +21,10 @@ export default function ChatThreadSidebar({
   onDelete,
 }) {
   const [confirmingId, setConfirmingId] = useState(null);
+  const [search, setSearch] = useState("");
+  const shownThreads = threads.filter((thread) =>
+    (thread.title || "").toLowerCase().includes(search.trim().toLowerCase()),
+  );
   let previousGroup = null;
 
   return (
@@ -28,12 +32,23 @@ export default function ChatThreadSidebar({
       <button type="button" className="chat-threads-new" onClick={onNew} disabled={disabled}>
         <Plus size={14} /> New chat
       </button>
+      <input
+        type="search"
+        className="chat-threads-search"
+        placeholder="Search chats"
+        aria-label="Search chats"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
       <div className="chat-threads-list">
+        {!loadFailed && threads.length > 0 && shownThreads.length === 0 && (
+          <div className="chat-threads-note">No chat matches.</div>
+        )}
         {loadFailed && <div className="chat-threads-note">Could not load your chats.</div>}
         {!loadFailed && threads.length === 0 && (
           <div className="chat-threads-note">No saved chats yet.</div>
         )}
-        {threads.map((thread) => {
+        {shownThreads.map((thread) => {
           const group = dayGroup(thread.updated_at);
           const showGroup = group !== previousGroup;
           previousGroup = group;
